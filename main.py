@@ -1,6 +1,5 @@
 #!/bin/python
 import math, sys, os, json
-from functools import cmp_to_key
 from PIL import Image, ImageDraw
 
 
@@ -1390,7 +1389,12 @@ def convert_locale(contents):
 		key = spl[0][1:].replace("\\n", "\n").replace("\\'", "'")
 		value = spl[1][:-1].replace("\\n", "\n").replace("\\'", "'").replace("%d-%d", "%s")
 		if key == "CHAIN X" or key == "COMBO X":
+			# This is the "incorrect" format which is actually not translated in the vanilla game:
 			value = "\n" + value + "%s"
+		if key == "CHAIN X%d" or key == "COMBO X%d":
+			# This is the version which is actually translated in the vanilla game:
+			key = key[:-2]
+			value = "\n" + value.replace("%d", "%s")
 		if key == "BONUS":
 			value = "%s\n" + value
 		locale_data["keys"][key] = value
