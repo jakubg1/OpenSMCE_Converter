@@ -28,8 +28,19 @@ CONVERSION_SCOPE_KEYS = {
 
 # A list of folders in the `<FDATA>/maps` folder.
 # All directories which match the name will be converted to the case in this reference list.
-# Filled in `convert()`.
+# Filled in `convert()`, still used in `convert_level()`.
+# TODO: Make `convert_level()` use `FILE_NAMES` somehow.
 MAP_NAMES = []
+
+# A list of all files in the working directory as well as all subdirectories.
+# Maps lowercased paths to the actual paths for easier lookup.
+# Filled in `convert()`, used in `fix_path()`.
+FILE_NAMES = {}
+
+# Collects paths to sprites which have nonexistent images referenced.
+# Used for particle conversion to not only rule out nonexistent sprites, but also bad sprites as well.
+# TODO: Generalize this mechanism or replace it with something better. Like better error handling in OpenSMCE, perhaps?
+BAD_SPRITE_PATHS = []
 
 # Maps keyboard shortcuts from the MumboJumbo engine to LOVE2D.
 KEYS = {
@@ -49,22 +60,21 @@ KEYS = {
 def convert_pascal(line):
 	return "".join(word[0].upper() + word[1:].lower() for word in line.split(" "))
 
-### Fixes paths for unix-like systems. This includes backslashes and different directory name casing.
+###  Fixes paths for UNIX-like systems. Unquotes the path, changes backslashes to forward slashes, and fixes different directory name casing.
 def fix_path(path):
 	if path[0] == "\"" and path[-1] == "\"":
 		# Unquote the string.
 		path = path[1:-1].replace("\\\\", "\\")
+	# Replace backslashes with forward slashes.
 	path = path.replace("\\", "/")
-	path = path.replace("data/", FDATA + "/")
-	if FDATA + "/maps" in path:
-		components = path.split("/")
-		components_lower = [component.lower() for component in components]
-		for name in MAP_NAMES:
-			if name.lower() in components_lower:
-				components[components_lower.index(name.lower())] = name
-		path = "/".join(components)
-
-	return path
+	# Make sure Linux is happy with the file names.
+	old_path = path
+	if path.lower() in FILE_NAMES:
+		path = FILE_NAMES[path.lower()]
+	if path != old_path:
+		print("Mapped file reference path " + old_path + " to " + path)
+	# Replace the game's `data` folder with the desired output folder.
+	return path.replace("data/", FDATA + "/")
 
 ###  Takes a file from a given path and returns its contents as a list of lines.
 def get_contents(path):
@@ -212,9 +222,18 @@ def combine_alpha(img, alpha = None):
 	result = Image.new("RGBA" if combine else "RGB", img.size)
 	px_result = result.load()
 
-	for i in range(img.size[0]):
-		for j in range(img.size[1]):
-			px_result[i, j] = (px[i, j][0], px[i, j][1], px[i, j][2], px_alpha[i, j]) if combine else (px[i, j][0], px[i, j][1], px[i, j][2])
+	if combine:
+		# Combine the image with the alpha channel. Make sure both images are the same size, report a warning otherwise.
+		if img.size[0] != alpha.size[0] or img.size[1] != alpha.size[1]:
+			print("!! Image and alpha sizes don't match! (" + str(img.size[0]) + "x" + str(img.size[1]) + " vs " + str(alpha.size[0]) + "x" + str(alpha.size[1]) + ")")
+		for i in range(min(img.size[0], alpha.size[0])):
+			for j in range(min(img.size[1], alpha.size[1])):
+				px_result[i, j] = (px[i, j][0], px[i, j][1], px[i, j][2], px_alpha[i, j])
+	else:
+		# Just rewrite the image... maybe we don't need to do this?
+		for i in range(img.size[0]):
+			for j in range(img.size[1]):
+				px_result[i, j] = (px[i, j][0], px[i, j][1], px[i, j][2])
 
 	return result
 
@@ -253,14 +272,23 @@ def combine_alpha_sprite(sprite_path, out_sprite_path, out_image_path):
 	}
 
 	contents = get_contents(sprite_path)
+	# Ignore empty sprites (those with `none` as their contents)
+	if len(contents) < 2:
+		return
+
 	result = combine_alpha_path(contents[0], contents[1], out_image_path)
 	if not result:
+		# Conversion failed, add to the list of bad sprites so pesky particles using them don't explode on our faces!
+		BAD_SPRITE_PATHS.append(sprite_path)
 		return
 
 	sprite_data["$schema"] = "../" * len(out_image_path.split("/")) + "schemas/sprite.json"
 	sprite_data["image"] = "/".join(out_image_path.split("/")[1:])
-	sprite_data["frameSize"]["x"] = int(contents[2].split(" ")[0])
-	sprite_data["frameSize"]["y"] = int(contents[2].split(" ")[1])
+	# TODO: Multi-separator split function (both spaces and tabs work as separators!)
+	# Or just work on the pre-GVF parser?
+	frame_size = contents[2].replace("\t", " ").split(" ")
+	sprite_data["frameSize"]["x"] = int(frame_size[0])
+	sprite_data["frameSize"]["y"] = int(frame_size[1])
 	for i in range(int(contents[3])):
 		n = 4 + i * 2
 		state = {"pos":{"x":0,"y":0},"frames":{"x":1,"y":1}}
@@ -591,14 +619,14 @@ def convert_ui(contents, full_name = None):
 			continue
 
 		if words[0] == "X":
-			ui_data["pos"]["x"] = int(words[2])
+			ui_data["pos"]["x"] = int(float(words[2]))
 		if words[0] == "Y":
 			if words[2] == "30S":
 				# Failsafe for the Luigi's Voyage mod.
 				# TODO: Make a generic pre-GVF parser.
 				ui_data["pos"]["y"] = 30
 				continue
-			ui_data["pos"]["y"] = int(words[2])
+			ui_data["pos"]["y"] = int(float(words[2]))
 		if words[0] == "Flags":
 			if words[2] == "WF_ROOT_COORDS":
 				ui_data["inheritPos"] = False
@@ -698,7 +726,7 @@ def convert_ui(contents, full_name = None):
 			if words[2] == "Time":
 				anim["time"] = int(words[4]) / 1000
 			if words[2] == "Loc" and anim["type"] == "move":
-				anim["endPos"] = {"x":int(words[4]),"y":int(words[5])}
+				anim["endPos"] = {"x":int(float(words[4])),"y":int(float(words[5]))}
 			if words[2] == "AlphaStart" and anim["type"] == "fade":
 				anim["startValue"] = int(words[4]) / 255
 			if words[2] == "AlphaTarget" and anim["type"] == "fade":
@@ -727,7 +755,7 @@ def convert_ui(contents, full_name = None):
 			if words[2] == "Time":
 				anim["time"] = int(words[4]) / 1000
 			if words[2] == "Loc" and anim["type"] == "move":
-				anim["endPos"] = {"x":int(words[4]),"y":int(words[5])}
+				anim["endPos"] = {"x":int(float(words[4])),"y":int(float(words[5]))}
 			if words[2] == "AlphaStart" and anim["type"] == "fade":
 				anim["startValue"] = int(words[4]) / 255
 			if words[2] == "AlphaTarget" and anim["type"] == "fade":
@@ -967,11 +995,15 @@ def convert_psys(contents):
 				del spawner_data["particleData"]["angleSpeed"]
 
 			# TODO: Remove when better error handling is added in OpenSMCE.
-			if file_exists(fix_path(spawner_data["particleData"]["sprite"])):
+			sprite_path = fix_path(spawner_data["particleData"]["sprite"])
+			if not file_exists(sprite_path):
+				print("!! Particle emitter sprite not found: " + sprite_path + " - Emitter omitted!")
+			elif sprite_path in BAD_SPRITE_PATHS:
+				# Reject the emitter if its sprite failed to convert (for example because of a missing image).
+				print("!! Particle emitter sprite itself has an error: " + sprite_path + " - Emitter omitted!")
+			else:
 				spawner_data["particleData"]["sprite"] = resolve_path_sprite(spawner_data["particleData"]["sprite"])
 				particle_data["emitters"].append(spawner_data)
-			else:
-				print("!! Particle emitter sprite not found: " + fix_path(spawner_data["particleData"]["sprite"]) + " - Emitter omitted!")
 			spawner_name = None
 			continue
 
@@ -1349,6 +1381,14 @@ def convert_spheres(contents):
 					"shooterLayer": shooter_layer,
 					"shotLayer": shot_layer,
 					"resize": False
+				},
+				{
+					"sprite": "sprites/game/ball_shadow.json",
+					"layer": "GamePieceNShadow",
+					"hiddenLayer": "GamePieceHShadow",
+					"shooterLayer": "GamePieceNShadow",
+					"shotLayer": "GamePieceNShadow",
+					"offset": {"x": 4, "y": 4}
 				}
 			],
 			"destroyParticle": "particles/collapse_ball_" + str(color) + ".json",
@@ -1360,7 +1400,6 @@ def convert_spheres(contents):
 			sphere_data["sprites"][0]["animationSpeed"] = sphere["animationSpeed"]
 		if "rotate" in sphere:
 			sphere_data["sprites"][0]["rotate"] = sphere["rotate"]
-		sphere_data["sprites"].append({"sprite": "sprites/game/ball_shadow.json", "layer": "GamePieceNShadow", "hiddenLayer": "GamePieceHShadow", "shooterLayer": "GamePieceNShadow", "shotLayer": "GamePieceNShadow", "offset": {"x": 4, "y": 4}})
 
 		# Copy over all sphere data...
 		sphere_data.update(sphere)
@@ -1623,10 +1662,16 @@ def convert(conversion_scope):
 	# convert_map(FDATA + "/maps/Demo/map.ui", "output/maps/Demo/config.json")
 	# store_contents("output/levels/level_0_0.json", convert_level(get_contents(FDATA + "/levels/level_0_0.lvl")))
 
-	# Generate map names.
+	# Collect map names.
 	for r, d, f in os.walk(FDATA + "/maps"):
 		for directory in d:
 			MAP_NAMES.append(directory)
+	
+	# Collect all file paths for potential case conversion.
+	for r, d, f in os.walk(FDATA):
+		for file in f:
+			path = r + "/" + file
+			FILE_NAMES[path.lower()] = path
 
 	CONVERSION_FUNCTIONS = {
 		"sprites": convert_sprites,
