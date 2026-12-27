@@ -111,7 +111,7 @@ def preprocess_contents(contents):
 		# Ignore empty lines.
 		if line == "":
 			continue
-		words = line.split(" ")
+		words = line.replace("\t", " ").split(" ")
 		# Remove empty words.
 		while "" in words:
 			words.remove("")
@@ -271,12 +271,12 @@ def combine_alpha_sprite(sprite_path, out_sprite_path, out_image_path):
 		"batched": False
 	}
 
-	contents = get_contents(sprite_path)
+	contents = preprocess_contents(get_contents(sprite_path))
 	# Ignore empty sprites (those with `none` as their contents)
 	if len(contents) < 2:
 		return
 
-	result = combine_alpha_path(contents[0], contents[1], out_image_path)
+	result = combine_alpha_path(contents[0][0], contents[1][0], out_image_path)
 	if not result:
 		# Conversion failed, add to the list of bad sprites so pesky particles using them don't explode on our faces!
 		BAD_SPRITE_PATHS.append(sprite_path)
@@ -284,17 +284,14 @@ def combine_alpha_sprite(sprite_path, out_sprite_path, out_image_path):
 
 	sprite_data["$schema"] = "../" * len(out_image_path.split("/")) + "schemas/sprite.json"
 	sprite_data["image"] = "/".join(out_image_path.split("/")[1:])
-	# TODO: Multi-separator split function (both spaces and tabs work as separators!)
-	# Or just work on the pre-GVF parser?
-	frame_size = contents[2].replace("\t", " ").split(" ")
-	sprite_data["frameSize"]["x"] = int(frame_size[0])
-	sprite_data["frameSize"]["y"] = int(frame_size[1])
-	for i in range(int(contents[3])):
+	sprite_data["frameSize"]["x"] = int(contents[2][0])
+	sprite_data["frameSize"]["y"] = int(contents[2][1])
+	for i in range(int(contents[3][0])):
 		n = 4 + i * 2
 		state = {"pos":{"x":0,"y":0},"frames":{"x":1,"y":1}}
-		state["pos"]["x"] = int(contents[n + 1].split(" ")[0])
-		state["pos"]["y"] = int(contents[n + 1].split(" ")[1])
-		state["frames"]["x"] = int(contents[n])
+		state["pos"]["x"] = int(contents[n + 1][0])
+		state["pos"]["y"] = int(contents[n + 1][1])
+		state["frames"]["x"] = int(contents[n][0])
 		sprite_data["states"].append(state)
 
 	# hacks for various sprites
