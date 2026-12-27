@@ -88,6 +88,12 @@ echo.
 echo ===========================================
 echo Step 1. Preparing and backing up...
 echo ===========================================
+if exist locale\English\ (
+	echo The "English" folder needs to be moved out of the "locale" folder, fixing...
+	xcopy /q /s /y "locale\English\" "English\"
+	rmdir /s /q locale
+	echo Done!
+)
 if exist English\English\ (
 	echo The "English" folder is nested too deeply, fixing...
 	xcopy /q /s /y "English\English\" "English\"
